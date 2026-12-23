@@ -6,6 +6,10 @@
 
 A macOS menu bar app that brings questions from AI agents to you and takes your answer back to them.
 
+<p align="center">
+  <img src="art/demo.gif" width="800" alt="Demo: four agents ask questions. One withdraws its question. You answer the others from the menu bar, and the agents continue.">
+</p>
+
 - An agent asks. You get a macOS notification with its choices and a reply field.
 - The menu bar icon shows how many questions wait for you. Click it to open the drawer.
 - If the agent no longer needs an answer, it withdraws the question and the question clears itself.
@@ -40,13 +44,38 @@ curl -fsSL https://raw.githubusercontent.com/krarjun90/ravan/main/install.sh | R
 From a clone that you made yourself, run `scripts/install.sh` and then
 `/Applications/Ravan.app/Contents/Helpers/ravan install`.
 
+## Try it
+
+Give your agent a task with a real decision in it:
+
+> Find duplicate photos in ~/Pictures. Before you delete anything, ask me through Ravan what to do with them.
+
+> Suggest three names for my travel blog, ask me through Ravan which one I prefer, then add it to the header.
+
+> Get the release ready. When all tests pass, ask me through Ravan if you may deploy.
+
+Good questions for Ravan are short and have a clear effect:
+
+| Question | Choices |
+|---|---|
+| Deploy the new checkout today? | Tonight at 10 PM, Deploy it now, Wait until Monday |
+| Delete the 1,240 duplicate photos? | Move them to Trash, Delete them for good, Keep them |
+| Two tests fail on the main branch too. What now? | Fix them first, Ignore them, Stop |
+| What should the blog be called? | None, you type the answer |
+
 ## Use it from a script
 
+A script can ask you too. It stops until you answer, and you do not have to watch the terminal:
+
 ```
-ravan ask "Deploy now?" --choice "Yes" --choice "Wait" --wait
+npm test
+answer=$(ravan ask "Tests finished. Deploy to staging?" --choice "Yes" --choice "No" --wait)
+if [ "$answer" = "Yes" ]; then
+  ./deploy-staging.sh
+fi
 ```
 
-It prints the answer. Run `ravan help` for the other commands.
+Run `ravan help` for the other commands.
 
 ## Develop
 
