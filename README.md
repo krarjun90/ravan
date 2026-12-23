@@ -32,6 +32,7 @@ It does these steps:
 3. It connects your agents. It shows each change and asks before it makes it: start at login, the `ravan` command,
    the tools for Claude Code, Codex, Cursor and Gemini CLI if you have them, and a short rule that tells agents
    when to ask. Cursor has no file for that rule, so there you say "ask me through Ravan".
+   For Claude Code it also adds a hook that catches questions left in the chat.
 
 Then allow notifications for Ravan when macOS asks, and restart open agent sessions.
 
@@ -62,6 +63,22 @@ Good questions for Ravan are short and have a clear effect:
 | Delete the 1,240 duplicate photos? | Move them to Trash, Delete them for good, Keep them |
 | Two tests fail on the main branch too. What now? | Fix them first, Ignore them, Stop |
 | What should the blog be called? | None, you type the answer |
+
+## When Claude forgets to ask
+
+Claude Code sometimes ends its reply with a question in the chat and does not use Ravan. `ravan install` can add a
+Stop hook for this:
+
+1. Claude finishes a reply. The hook waits 60 seconds.
+2. If you did not reply in the terminal, a small Claude model (Haiku) reads that last reply. If Haiku is not available, the
+   model of your session does it. It runs with your own Claude
+   Code login, so it counts toward your usage.
+3. If Claude needs an answer to continue, Ravan asks you, and your answer wakes Claude. Finished reports and closing
+   offers ("Want me to also add tests?") are not sent.
+4. If you reply in the terminal first, the question goes away.
+
+To change the time, add `"--after", "120"` to the `args` of the hook in `~/.claude/settings.json`. To remove the
+hook, delete its entry there.
 
 ## Use it from a script
 

@@ -16,15 +16,21 @@ public enum AppLauncher {
     }
 
     @discardableResult
-    public static func run(_ tool: String, _ arguments: [String]) -> (status: Int32, output: String) {
+    public static func run(_ tool: String, _ arguments: [String], input: String? = nil, folder: URL? = nil) -> (status: Int32, output: String) {
         let process = Process()
         let pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: tool)
         process.arguments = arguments
-        process.standardInput = FileHandle.nullDevice
+        process.currentDirectoryURL = folder
+        let source = input.map { _ in Pipe() }
+        if let source { process.standardInput = source } else { process.standardInput = FileHandle.nullDevice }
         process.standardOutput = pipe
         process.standardError = pipe
         do { try process.run() } catch { return (127, "\(error.localizedDescription)") }
+        if let input, let source {
+            try? source.fileHandleForWriting.write(contentsOf: Data(input.utf8))
+            try? source.fileHandleForWriting.close()
+        }
         let output = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         return (process.terminationStatus, String(decoding: output, as: UTF8.self))

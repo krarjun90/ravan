@@ -42,7 +42,7 @@ public struct Installer {
 
     public var steps: [InstallStep] {
         var steps = [startAtLogin, commandLink]
-        if let claude { steps += [claudeTools(claude), ruleStep(home.appendingPathComponent(".claude/CLAUDE.md"))] }
+        if let claude { steps += [claudeTools(claude), ruleStep(home.appendingPathComponent(".claude/CLAUDE.md")), stopHook] }
         if FileManager.default.fileExists(atPath: codexFolder.path) { steps += [codexTools, ruleStep(codexFolder.appendingPathComponent("AGENTS.md"))] }
         if FileManager.default.fileExists(atPath: cursorFolder.path) { steps.append(cursorTools) }
         if let gemini { steps += [geminiTools(gemini), ruleStep(home.appendingPathComponent(".gemini/GEMINI.md"))] }
@@ -71,6 +71,40 @@ public struct Installer {
     static func hasServer(_ text: String) -> Bool {
         let config = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
         return (config?["mcpServers"] as? [String: Any])?["ravan"] != nil
+    }
+
+    static func addingHook(_ helper: String, to text: String) throws -> String {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "{}" : text
+        guard var settings = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else {
+            throw WireError(description: "The file is not plain JSON, so Ravan did not change it.")
+        }
+        let entry = "{ \"hooks\": [{ \"type\": \"command\", \"command\": \"\(helper)\", \"args\": [\"hook\", \"stop\"], \"asyncRewake\": true, \"timeout\": 86400 }] }"
+        let hooks = settings["hooks"] as? [String: Any], stop = hooks?["Stop"] as? [Any]
+        let place: (pattern: String, added: String, next: String)
+        if let stop {
+            place = (#""Stop"\s*:\s*\["#, "\n      " + entry, stop.isEmpty ? "\n    " : ",")
+        } else if let hooks {
+            place = (#""hooks"\s*:\s*\{"#, "\n    \"Stop\": [\n      " + entry + "\n    ]", hooks.isEmpty ? "\n  " : ",")
+        } else {
+            place = (#"\{"#, "\n  \"hooks\": {\n    \"Stop\": [\n      " + entry + "\n    ]\n  }", settings.isEmpty ? "\n" : ",")
+        }
+        guard let range = text.range(of: place.pattern, options: .regularExpression) else {
+            throw WireError(description: "Ravan did not find where to add its hook, so it did not change the file.")
+        }
+        let result = text.replacingCharacters(in: range, with: text[range] + place.added + place.next)
+        var wanted = hooks ?? [:]
+        wanted["Stop"] = [try JSONSerialization.jsonObject(with: Data(entry.utf8))] + (stop ?? [])
+        settings["hooks"] = wanted
+        guard let changed = (try? JSONSerialization.jsonObject(with: Data(result.utf8))) as? NSDictionary, changed.isEqual(to: settings) else {
+            throw WireError(description: "Ravan did not find where to add its hook, so it did not change the file.")
+        }
+        return result.hasSuffix("\n") ? result : result + "\n"
+    }
+
+    static func hasHook(_ helper: String, _ text: String) -> Bool {
+        let settings = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
+        let groups = (settings?["hooks"] as? [String: Any])?["Stop"] as? [[String: Any]] ?? []
+        return groups.flatMap { $0["hooks"] as? [[String: Any]] ?? [] }.contains { $0["command"] as? String == helper }
     }
 
     static func addingRule(to text: String) -> String {
@@ -135,6 +169,17 @@ public struct Installer {
                                let result = AppLauncher.run(claude, arguments)
                                guard result.status == 0 else { throw WireError(description: result.output) }
                            })
+    }
+
+    private var stopHook: InstallStep {
+        let settings = home.appendingPathComponent(".claude/settings.json")
+        return InstallStep(title: "Catch questions that Claude leaves in the chat",
+                           detail: """
+                           Adds a Stop hook to \(settings.path): \(helper) hook stop
+                           If you do not reply for 60 seconds, a small Claude model reads the last reply. If Claude needs an answer, Ravan asks you.
+                           """,
+                           isDone: { Self.hasHook(helper, read(settings)) },
+                           apply: { try write(try Self.addingHook(helper, to: read(settings)), to: settings) })
     }
 
     private var codexTools: InstallStep {

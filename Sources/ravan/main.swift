@@ -8,6 +8,7 @@ usage:
   ravan withdraw <id> [--reason "text"]
   ravan mcp        MCP server over stdio
   ravan install    connect your AI tools, start at login
+  ravan hook stop [--after seconds]    for Claude Code: send a question left in the chat to Ravan
 
 ask prints the question id. ask --wait and wait print the answer.
 exit codes: 0 answered, 1 error, 3 closed without an answer
@@ -68,7 +69,7 @@ while !arguments.isEmpty {
     if argument == "--wait" {
         options[argument] = []
     } else if argument.hasPrefix("--") {
-        guard ["--choice", "--agent", "--minutes", "--default", "--reason"].contains(argument), !arguments.isEmpty else { fail("Unknown option or missing value: \(argument)\n\n\(usage)") }
+        guard ["--choice", "--agent", "--minutes", "--default", "--reason", "--after"].contains(argument), !arguments.isEmpty else { fail("Unknown option or missing value: \(argument)\n\n\(usage)") }
         options[argument, default: []].append(arguments.removeFirst())
     } else {
         positional.append(argument)
@@ -104,6 +105,16 @@ do {
         while let line = readLine() {
             if !line.isEmpty { server.receive(Data(line.utf8)) }
         }
+    case "hook":
+        guard positional == ["stop"], let claude = find("claude") else { fail(usage) }
+        let event = try StopEvent(FileHandle.standardInput.readDataToEndOfFile())
+        let hook = StopHook(event: event,
+                            session: AgentSession(holdsQuestions: true, launchApp: AppLauncher.launch),
+                            delay: options["--after"]?.last.flatMap(Double.init) ?? 60,
+                            isSessionOpen: { getppid() != 1 }, find: QuestionFinder(claude: claude, fallbackModel: event.model).find)
+        guard let reply = try hook.run() else { exit(0) }
+        FileHandle.standardError.write(Data((reply + "\n").utf8))
+        exit(2)
     case "install":
         install()
     case "help", "--help", "-h":

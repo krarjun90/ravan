@@ -104,6 +104,33 @@ final class InstallerTests: XCTestCase {
         XCTAssertFalse(titles(nil).contains("Give Gemini CLI the Ravan tools"))
     }
 
+    private let hook = #"{ "hooks": [{ "type": "command", "command": "/r", "args": ["hook", "stop"], "asyncRewake": true, "timeout": 86400 }] }"#
+
+    func testTheStopHookIsAddedNextToOtherHooksAndSettings() throws {
+        XCTAssertEqual(try Installer.addingHook("/r", to: ""), "{\n  \"hooks\": {\n    \"Stop\": [\n      \(hook)\n    ]\n  }\n}\n")
+        XCTAssertEqual(try Installer.addingHook("/r", to: "{\n  \"model\": \"opus\"\n}\n"),
+                       "{\n  \"hooks\": {\n    \"Stop\": [\n      \(hook)\n    ]\n  },\n  \"model\": \"opus\"\n}\n")
+        XCTAssertEqual(try Installer.addingHook("/r", to: "{\n  \"hooks\": {\n    \"SessionEnd\": []\n  }\n}\n"),
+                       "{\n  \"hooks\": {\n    \"Stop\": [\n      \(hook)\n    ],\n    \"SessionEnd\": []\n  }\n}\n")
+        let other = #"{ "hooks": [{ "type": "command", "command": "say done" }] }"#
+        XCTAssertEqual(try Installer.addingHook("/r", to: "{\n  \"hooks\": {\n    \"Stop\": [\n      \(other)\n    ]\n  }\n}\n"),
+                       "{\n  \"hooks\": {\n    \"Stop\": [\n      \(hook),\n      \(other)\n    ]\n  }\n}\n")
+    }
+
+    func testSettingsThatWouldChangeInAnotherPlaceAreLeftAlone() {
+        XCTAssertThrowsError(try Installer.addingHook("/r", to: #"{ "x": { "hooks": { "Stop": [] } }, "hooks": { "Stop": [] } }"#))
+        XCTAssertThrowsError(try Installer.addingHook("/r", to: "{ // mine\n}"))
+    }
+
+    func testTheStopHookStepIsDoneAfterItIsApplied() throws {
+        try FileManager.default.createDirectory(at: home.appendingPathComponent(".claude"), withIntermediateDirectories: true)
+        let steps = Installer(home: home, app: "/Applications/Ravan.app", claude: "/usr/bin/false").steps
+        let step = try XCTUnwrap(steps.first { $0.title == "Catch questions that Claude leaves in the chat" })
+        XCTAssertFalse(step.isDone())
+        try step.apply()
+        XCTAssertTrue(step.isDone())
+    }
+
     func testAgentsThatAreNotInstalledAreSkipped() throws {
         try FileManager.default.removeItem(at: home.appendingPathComponent(".codex"))
         XCTAssertEqual(Installer(home: home, app: "/Applications/Ravan.app", claude: nil).steps.map(\.title),
