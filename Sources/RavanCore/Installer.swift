@@ -26,22 +26,51 @@ public struct Installer {
     let home: URL
     let app: String
     let claude: String?
+    let gemini: String?
 
-    public init(home: URL = FileManager.default.homeDirectoryForCurrentUser, app: String = AppLauncher.appPath, claude: String?) {
+    public init(home: URL = FileManager.default.homeDirectoryForCurrentUser, app: String = AppLauncher.appPath, claude: String?, gemini: String? = nil) {
         self.home = home
         self.app = app
         self.claude = claude
+        self.gemini = gemini
     }
 
     var helper: String { app + "/Contents/Helpers/ravan" }
     var codexFolder: URL { home.appendingPathComponent(".codex") }
+    var cursorFolder: URL { home.appendingPathComponent(".cursor") }
     var launchAgent: URL { home.appendingPathComponent("Library/LaunchAgents/\(AppLauncher.label).plist") }
 
     public var steps: [InstallStep] {
         var steps = [startAtLogin, commandLink]
         if let claude { steps += [claudeTools(claude), ruleStep(home.appendingPathComponent(".claude/CLAUDE.md"))] }
         if FileManager.default.fileExists(atPath: codexFolder.path) { steps += [codexTools, ruleStep(codexFolder.appendingPathComponent("AGENTS.md"))] }
+        if FileManager.default.fileExists(atPath: cursorFolder.path) { steps.append(cursorTools) }
+        if let gemini { steps += [geminiTools(gemini), ruleStep(home.appendingPathComponent(".gemini/GEMINI.md"))] }
         return steps
+    }
+
+    static func addingServer(_ helper: String, to text: String) throws -> String {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "{}" : text
+        guard let config = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else {
+            throw WireError(description: "The file is not plain JSON, so Ravan did not change it.")
+        }
+        let servers = config["mcpServers"] as? [String: Any]
+        let entry = "\"ravan\": { \"command\": \"\(helper)\", \"args\": [\"mcp\"] }"
+        let result: String
+        if let servers, let brace = text.range(of: #""mcpServers"\s*:\s*\{"#, options: .regularExpression) {
+            result = text.replacingCharacters(in: brace, with: text[brace] + "\n    " + entry + (servers.isEmpty ? "\n  " : ","))
+        } else if let brace = text.range(of: "{") {
+            result = text.replacingCharacters(in: brace, with: "{\n  \"mcpServers\": {\n    " + entry + "\n  }" + (config.isEmpty ? "\n" : ","))
+        } else {
+            result = text
+        }
+        guard hasServer(result) else { throw WireError(description: "Ravan did not find where to add its entry, so it did not change the file.") }
+        return result.hasSuffix("\n") ? result : result + "\n"
+    }
+
+    static func hasServer(_ text: String) -> Bool {
+        let config = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+        return (config?["mcpServers"] as? [String: Any])?["ravan"] != nil
     }
 
     static func addingRule(to text: String) -> String {
@@ -115,6 +144,23 @@ public struct Installer {
                            apply: {
                                let body = read(config).trimmingCharacters(in: .newlines)
                                try write((body.isEmpty ? "" : body + "\n\n") + codexSection + "\n", to: config)
+                           })
+    }
+
+    private var cursorTools: InstallStep {
+        let config = cursorFolder.appendingPathComponent("mcp.json")
+        return InstallStep(title: "Give Cursor the Ravan tools", detail: "Adds ravan to mcpServers in \(config.path): \(helper) mcp",
+                           isDone: { Self.hasServer(read(config)) },
+                           apply: { try write(try Self.addingServer(helper, to: read(config)), to: config) })
+    }
+
+    private func geminiTools(_ gemini: String) -> InstallStep {
+        let arguments = ["mcp", "add", "--scope", "user", "--timeout", "1800000", "ravan", helper, "mcp"]
+        return InstallStep(title: "Give Gemini CLI the Ravan tools", detail: "Runs: gemini \(arguments.joined(separator: " "))",
+                           isDone: { Self.hasServer(read(home.appendingPathComponent(".gemini/settings.json"))) },
+                           apply: {
+                               let result = AppLauncher.run(gemini, arguments)
+                               guard result.status == 0 else { throw WireError(description: result.output) }
                            })
     }
 

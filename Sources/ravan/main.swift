@@ -7,7 +7,7 @@ usage:
   ravan wait <id>
   ravan withdraw <id> [--reason "text"]
   ravan mcp        MCP server over stdio
-  ravan install    connect Claude Code and Codex, start at login
+  ravan install    connect your AI tools, start at login
 
 ask prints the question id. ask --wait and wait print the answer.
 exit codes: 0 answered, 1 error, 3 closed without an answer
@@ -18,9 +18,9 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 
-func findClaude() -> String? {
+func find(_ command: String) -> String? {
     let folders = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init) + [NSHomeDirectory() + "/.local/bin"]
-    return folders.map { $0 + "/claude" }.first(where: FileManager.default.isExecutableFile)
+    return folders.map { $0 + "/" + command }.first(where: FileManager.default.isExecutableFile)
 }
 
 func finish(_ session: AgentSession, _ id: Int) throws -> Never {
@@ -36,7 +36,7 @@ func finish(_ session: AgentSession, _ id: Int) throws -> Never {
 
 func install() {
     var failed = false
-    for step in Installer(claude: findClaude()).steps {
+    for step in Installer(claude: find("claude"), gemini: find("gemini")).steps {
         if step.isDone() {
             print("Already done: \(step.title)")
             continue

@@ -63,6 +63,47 @@ final class InstallerTests: XCTestCase {
         XCTAssertEqual(plist["ProgramArguments"] as? [String], ["/Applications/Ravan.app/Contents/MacOS/Ravan"])
     }
 
+    func testCursorGetsTheToolsInANewFile() throws {
+        try FileManager.default.createDirectory(at: home.appendingPathComponent(".cursor"), withIntermediateDirectories: true)
+        let step = try step("Give Cursor the Ravan tools")
+        XCTAssertFalse(step.isDone())
+        try step.apply()
+        XCTAssertTrue(step.isDone())
+        XCTAssertEqual(try text(".cursor/mcp.json"), """
+        {
+          "mcpServers": {
+            "ravan": { "command": "/Applications/Ravan.app/Contents/Helpers/ravan", "args": ["mcp"] }
+          }
+        }
+
+        """)
+    }
+
+    func testOtherCursorServersAndSettingsStayAsTheyAre() throws {
+        let added = #""ravan": { "command": "/r", "args": ["mcp"] }"#
+        XCTAssertEqual(try Installer.addingServer("/r", to: "{\n  \"mcpServers\": {\n    \"notes\": { \"url\": \"http://localhost:1\" }\n  }\n}\n"),
+                       "{\n  \"mcpServers\": {\n    \(added),\n    \"notes\": { \"url\": \"http://localhost:1\" }\n  }\n}\n")
+        XCTAssertEqual(try Installer.addingServer("/r", to: "{\n  \"mcpServers\": {}\n}\n"), "{\n  \"mcpServers\": {\n    \(added)\n  }\n}\n")
+        XCTAssertEqual(try Installer.addingServer("/r", to: "{\n  \"theme\": \"dark\"\n}\n"),
+                       "{\n  \"mcpServers\": {\n    \(added)\n  },\n  \"theme\": \"dark\"\n}\n")
+    }
+
+    func testACursorFileThatIsNotPlainJSONIsNotChanged() throws {
+        try FileManager.default.createDirectory(at: home.appendingPathComponent(".cursor"), withIntermediateDirectories: true)
+        let broken = "{ // my servers\n}"
+        try broken.write(to: home.appendingPathComponent(".cursor/mcp.json"), atomically: true, encoding: .utf8)
+        XCTAssertThrowsError(try step("Give Cursor the Ravan tools").apply()) {
+            XCTAssertEqual("\($0)", "The file is not plain JSON, so Ravan did not change it.")
+        }
+        XCTAssertEqual(try text(".cursor/mcp.json"), broken)
+    }
+
+    func testGeminiIsConnectedOnlyWhenItsCommandIsInstalled() {
+        let titles = { (gemini: String?) in Installer(home: self.home, app: "/Applications/Ravan.app", claude: nil, gemini: gemini).steps.map(\.title) }
+        XCTAssertTrue(titles("/usr/local/bin/gemini").contains("Give Gemini CLI the Ravan tools"))
+        XCTAssertFalse(titles(nil).contains("Give Gemini CLI the Ravan tools"))
+    }
+
     func testAgentsThatAreNotInstalledAreSkipped() throws {
         try FileManager.default.removeItem(at: home.appendingPathComponent(".codex"))
         XCTAssertEqual(Installer(home: home, app: "/Applications/Ravan.app", claude: nil).steps.map(\.title),

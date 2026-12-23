@@ -26,7 +26,8 @@ It does these steps:
 1. It clones the repo to `~/ravan`. If the repo is already there, it gets the latest version.
 2. It builds the app on your Mac and copies it to `/Applications`.
 3. It connects your agents. It shows each change and asks before it makes it: start at login, the `ravan` command,
-   the tools and a short rule for Claude Code and Codex.
+   the tools for Claude Code, Codex, Cursor and Gemini CLI if you have them, and a short rule that tells agents
+   when to ask. Cursor has no file for that rule, so there you say "ask me through Ravan".
 
 Then allow notifications for Ravan when macOS asks, and restart open agent sessions.
 
