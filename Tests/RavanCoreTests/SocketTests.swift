@@ -81,9 +81,11 @@ final class SocketTests: SocketTestCase {
 final class MCPServerTests: SocketTestCase {
     private var sent: [[String: Any]] = []
     private let lock = NSLock()
-    private lazy var mcp = MCPServer(session: AgentSession(path: socketPath, holdsQuestions: true), project: "blog") { data in
+    private lazy var mcp = MCPServer(session: AgentSession(path: socketPath, holdsQuestions: true), project: "blog", output: record)
+
+    private func record(_ data: Data) {
         let message = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
-        self.lock.withLock { self.sent.append(message) }
+        lock.withLock { sent.append(message) }
     }
 
     private func request(_ id: Int, _ method: String, _ params: [String: Any] = [:]) throws -> [String: Any] {
@@ -139,6 +141,20 @@ final class MCPServerTests: SocketTestCase {
     func testThreeToolsAreListed() throws {
         let tools = (try request(1, "tools/list")["result"] as? [String: Any])?["tools"] as? [[String: Any]]
         XCTAssertEqual(tools?.compactMap { $0["name"] as? String }, ["ask", "wait", "withdraw"])
+    }
+
+    func testClaudeDesktopGetsNoToolsAndNoInstructions() throws {
+        mcp = MCPServer(session: AgentSession(path: socketPath, holdsQuestions: true), project: "blog", offersTools: false, output: record)
+        let hello = try request(1, "initialize", ["clientInfo": ["name": "claude-code"]])["result"] as? [String: Any]
+        XCTAssertNotNil(hello?["serverInfo"])
+        XCTAssertNil(hello?["instructions"])
+        XCTAssertEqual(((try request(2, "tools/list")["result"] as? [String: Any])?["tools"] as? [Any])?.count, 0)
+    }
+
+    func testOnlyClaudeDesktopIsSkipped() {
+        XCTAssertTrue(MCPServer.isClaudeDesktop(["CLAUDE_CODE_ENTRYPOINT": "claude-desktop"]))
+        XCTAssertFalse(MCPServer.isClaudeDesktop(["CLAUDE_CODE_ENTRYPOINT": "cli"]))
+        XCTAssertFalse(MCPServer.isClaudeDesktop([:]))
     }
 
     func testKnownClientsGetReadableNames() {

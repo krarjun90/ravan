@@ -14,12 +14,14 @@ public final class MCPServer {
 
     private let session: AgentSession
     private let project: String
+    private let offersTools: Bool
     private let output: (Data) -> Void
     private var agent = "Agent"
 
-    public init(session: AgentSession, project: String, output: @escaping (Data) -> Void) {
+    public init(session: AgentSession, project: String, offersTools: Bool = true, output: @escaping (Data) -> Void) {
         self.session = session
         self.project = project
+        self.offersTools = offersTools
         let lock = NSLock()
         self.output = { data in lock.withLock { output(data) } }
     }
@@ -33,16 +35,17 @@ public final class MCPServer {
         switch method {
         case "initialize":
             agent = Self.agentName((params["clientInfo"] as? [String: Any])?["name"] as? String)
-            respond(id, result: [
+            var result: [String: Any] = [
                 "protocolVersion": params["protocolVersion"] as? String ?? "2025-06-18",
                 "capabilities": ["tools": [String: Any]()],
-                "serverInfo": ["name": "ravan", "version": "1.0.0"],
-                "instructions": Self.instructions
-            ])
+                "serverInfo": ["name": "ravan", "version": "1.0.0"]
+            ]
+            if offersTools { result["instructions"] = Self.instructions }
+            respond(id, result: result)
         case "ping":
             respond(id, result: [:])
         case "tools/list":
-            respond(id, result: ["tools": Self.tools])
+            respond(id, result: ["tools": offersTools ? Self.tools : []])
         case "tools/call":
             Thread.detachNewThread { [self] in
                 do {
@@ -55,6 +58,9 @@ public final class MCPServer {
             respond(id, error: (-32601, "Unknown method: \(method)"))
         }
     }
+
+    /// The Claude desktop app shows questions and notifications itself, and shares its MCP servers with Claude Code in the terminal.
+    public static func isClaudeDesktop(_ environment: [String: String]) -> Bool { environment["CLAUDE_CODE_ENTRYPOINT"] == "claude-desktop" }
 
     static func agentName(_ client: String?) -> String {
         guard let client, !client.isEmpty else { return "Agent" }

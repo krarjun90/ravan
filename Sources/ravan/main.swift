@@ -100,7 +100,8 @@ do {
     case "withdraw":
         print(try AgentSession(holdsQuestions: false, launchApp: AppLauncher.launch).withdraw(questionId(), reason: options["--reason"]?.last).outcome)
     case "mcp":
-        let server = MCPServer(session: AgentSession(holdsQuestions: true, launchApp: AppLauncher.launch), project: project) { try? FileHandle.standardOutput.write(contentsOf: $0) }
+        let server = MCPServer(session: AgentSession(holdsQuestions: true, launchApp: AppLauncher.launch), project: project,
+                               offersTools: !MCPServer.isClaudeDesktop(ProcessInfo.processInfo.environment)) { try? FileHandle.standardOutput.write(contentsOf: $0) }
         while let line = readLine() {
             if !line.isEmpty { server.receive(Data(line.utf8)) }
         }

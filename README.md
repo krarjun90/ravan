@@ -35,6 +35,8 @@ It does these steps:
 
 Then allow notifications for Ravan when macOS asks, and restart open agent sessions.
 
+Claude Code sessions in the Claude desktop app do not get the Ravan tools, because that app shows questions itself.
+
 To update Ravan, run the same command again. To use another folder:
 
 ```
