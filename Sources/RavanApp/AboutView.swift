@@ -21,6 +21,7 @@ struct AboutView: View {
                 .id(model.waiting.count)
                 .transition(.opacity)
             Text("Ravan").font(.largeTitle.bold())
+            if let version = Version.installed { Text("Version \(version.description)").font(.callout).foregroundStyle(.secondary) }
             Text(model.waitingSummary).foregroundStyle(.secondary)
         }
         .animation(.easeOut(duration: 0.35), value: model.waiting.count)

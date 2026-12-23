@@ -36,7 +36,7 @@ public final class MCPServer {
             respond(id, result: [
                 "protocolVersion": params["protocolVersion"] as? String ?? "2025-06-18",
                 "capabilities": ["tools": [String: Any]()],
-                "serverInfo": ["name": "ravan", "version": "1.0.0"],
+                "serverInfo": ["name": "ravan", "version": Version.installed?.description ?? "0"],
                 "instructions": Self.instructions
             ])
         case "ping":

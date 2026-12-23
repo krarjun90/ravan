@@ -11,6 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let popover = NSPopover()
     private var about: NSWindow?
     private var timer: Timer?
+    private var updateTimer: Timer?
+    private var updates: UpdateChecker?
     private var appearance: NSKeyValueObservation?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -47,7 +49,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         refresh()
         notifier.start(waiting: model.waiting)
         do { try server.start() } catch { return stop(error) }
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in try? self?.broker.tick() }
+        timer = every(1) { [weak self] in try? self?.broker.tick() }
+        startUpdateChecks()
+    }
+
+    private func every(_ seconds: Double, _ work: @escaping () -> Void) -> Timer {
+        let timer = Timer(timeInterval: seconds, repeats: true) { _ in work() }
+        RunLoop.main.add(timer, forMode: .common)
+        return timer
+    }
+
+    private func startUpdateChecks() {
+        guard ProcessInfo.processInfo.environment["RAVAN_HOME"] == nil, let installed = Version.installed else { return }
+        let updates = UpdateChecker(installed: installed) { done in Release.latest { result in DispatchQueue.main.async { done(result) } } }
+        updates.onNewRelease = { [weak self] in
+            self?.notifier.announce("Ravan \($0.version) is available", "Click to see what is new and update.", id: Notifier.updateId)
+        }
+        notifier.openUpdate = { [weak self] in self?.updateClicked() }
+        self.updates = updates
+        if updates.wasJustUpdated() { notifier.announce("Ravan is updated", "You now have version \(installed).", id: "updated") }
+        updates.checkIfDue()
+        updateTimer = every(3600) { [weak updates] in updates?.checkIfDue() }
+    }
+
+    @objc private func updateClicked() {
+        guard let updates, !updates.isUpdating else { return }
+        updates.check { [weak self] result in
+            switch result {
+            case .success(let release?): self?.offer(release)
+            case .success(nil): self?.show("Ravan is up to date", "You have version \(Version.installed?.description ?? "").")
+            case .failure(let error): self?.show("Ravan cannot check for updates", (error as? WireError)?.description ?? error.localizedDescription)
+            }
+        }
+    }
+
+    private func offer(_ release: Release) {
+        let notes = release.notes.isEmpty ? "" : release.notes + "\n\n"
+        guard show("Update to Ravan \(release.version)?", notes + "Ravan builds the new version on this Mac and then restarts. Waiting questions are kept.", buttons: ["Update", "Later"]) else { return }
+        updates?.isUpdating = true
+        DispatchQueue.global().async { [weak self] in
+            let result = Result { try Updater().install(release.version) }
+            DispatchQueue.main.async {
+                self?.updates?.isUpdating = false
+                if case .failure(let error) = result { self?.show("The update did not work", "You still have the old version.\n\n\(error)") }
+            }
+        }
+    }
+
+    @discardableResult
+    private func show(_ title: String, _ text: String, buttons: [String] = ["OK"]) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        buttons.forEach { alert.addButton(withTitle: $0) }
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     func applicationWillTerminate(_ notification: Notification) { server?.stop() }
@@ -57,11 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func popoverDidClose(_ notification: Notification) { item.length = NSStatusItem.variableLength }
 
     private func stop(_ error: Error) {
-        let alert = NSAlert()
-        alert.messageText = "Ravan cannot start"
-        alert.informativeText = "\(error)"
-        NSApp.activate(ignoringOtherApps: true)
-        alert.runModal()
+        show("Ravan cannot start", "\(error)")
         exit(0)
     }
 
@@ -133,6 +185,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         menu.addItem(withTitle: "Appearance", action: nil, keyEquivalent: "").submenu = styles
         menu.addItem(.separator())
         menu.addItem(withTitle: "About Ravan", action: #selector(showAbout), keyEquivalent: "").target = self
+        if let updates {
+            let update = menu.addItem(withTitle: updates.menuTitle, action: updates.isUpdating ? nil : #selector(updateClicked), keyEquivalent: "")
+            update.target = self
+        }
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Ravan", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu

@@ -13,14 +13,18 @@ Then run this command again."
 
   if [ -d "$folder/.git" ]; then
     [ -f "$folder/scripts/install.sh" ] || stop "$folder is a different git repo. Set RAVAN_DIR to another folder."
-    echo "Updating $folder"
-    git -C "$folder" pull --ff-only </dev/null || stop "Cannot update $folder. Commit or undo your changes there, then try again."
+    git -C "$folder" fetch -q --tags "$repo" </dev/null || stop "Cannot get the latest version from $repo."
   elif [ -e "$folder" ]; then
     stop "$folder exists but is not a git repo. Set RAVAN_DIR to another folder."
   else
     echo "Cloning Ravan into $folder"
     git clone "$repo" "$folder" </dev/null || stop "Cannot clone $repo."
   fi
+
+  local tag
+  tag="$(git -C "$folder" tag -l 'v*' --sort=-v:refname | sed -n 1p)"
+  echo "Installing Ravan $tag"
+  git -C "$folder" checkout -q --detach "$tag" || stop "Cannot update $folder. Commit or undo your changes there, then try again."
 
   "$folder/scripts/install.sh" </dev/null
 

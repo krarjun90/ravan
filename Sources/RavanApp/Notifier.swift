@@ -7,6 +7,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private let broker: Broker
     private let open: (Int) -> Void
     private var waiting: [Int: Question] = [:]
+    static let updateId = "update"
+    var openUpdate: () -> Void = {}
 
     init(broker: Broker, open: @escaping (Int) -> Void) {
         self.broker = broker
@@ -42,6 +44,13 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
     }
 
+    func announce(_ title: String, _ text: String, id: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = text
+        center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+    }
+
     func checkPermission(_ result: @escaping (Bool) -> Void) {
         center.getNotificationSettings { settings in
             DispatchQueue.main.async { result(settings.authorizationStatus != .denied) }
@@ -56,6 +65,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         defer { completionHandler() }
+        if response.notification.request.identifier == Self.updateId, response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            return DispatchQueue.main.async { self.openUpdate() }
+        }
         guard let id = Int(response.notification.request.identifier.dropFirst()) else { return }
         if let reply = response as? UNTextInputNotificationResponse {
             if (try? broker.answer(id, reply.userText)) == nil { DispatchQueue.main.async { self.open(id) } }

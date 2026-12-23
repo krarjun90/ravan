@@ -27,7 +27,7 @@ curl -fsSL https://raw.githubusercontent.com/krarjun90/ravan/main/install.sh | b
 
 It does these steps:
 
-1. It clones the repo to `~/ravan`. If the repo is already there, it gets the latest version.
+1. It clones the repo to `~/ravan`. If the repo is already there, it gets the latest release.
 2. It builds the app on your Mac and copies it to `/Applications`.
 3. It connects your agents. It shows each change and asks before it makes it: start at login, the `ravan` command,
    the tools for Claude Code, Codex, Cursor and Gemini CLI if you have them, and a short rule that tells agents
@@ -36,7 +36,7 @@ It does these steps:
 
 Then allow notifications for Ravan when macOS asks, and restart open agent sessions.
 
-To update Ravan, run the same command again. To use another folder:
+To use another folder:
 
 ```
 curl -fsSL https://raw.githubusercontent.com/krarjun90/ravan/main/install.sh | RAVAN_DIR=~/code/ravan bash
@@ -44,6 +44,19 @@ curl -fsSL https://raw.githubusercontent.com/krarjun90/ravan/main/install.sh | R
 
 From a clone that you made yourself, run `scripts/install.sh` and then
 `/Applications/Ravan.app/Contents/Helpers/ravan install`.
+
+## Update
+
+Ravan asks GitHub once a day if there is a new release, and tells you. To update, right-click the menu bar icon and
+choose **Update to ...**. Ravan builds the new version on your Mac, replaces the app and restarts. Waiting questions
+are kept. If the build fails, the old version stays.
+
+You can also choose **Check for Updates** in the same menu, or run the install command again. To turn off the daily
+check:
+
+```
+defaults write local.arjun.ravan checkForUpdates -bool false
+```
 
 ## Try it
 
@@ -97,3 +110,11 @@ Run `ravan help` for the other commands.
 ## Develop
 
 `swift test` runs the tests. Set `RAVAN_HOME` to a short folder path to keep test data apart from your own.
+
+To publish a release from `main`, with the GitHub CLI signed in:
+
+```
+scripts/release.sh 1.2.0 "What is new in this version."
+```
+
+It runs the tests, sets the version, and pushes the tag and the GitHub release. Users get only releases, not each push.
