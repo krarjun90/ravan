@@ -38,6 +38,15 @@ class SocketTestCase: XCTestCase {
 }
 
 final class SocketTests: SocketTestCase {
+    func testOnlyOneAppCanRunAtATime() {
+        let path = folder.appendingPathComponent("lock").path
+        var first = InstanceLock(path: path)
+        XCTAssertNotNil(first)
+        XCTAssertNil(InstanceLock(path: path))
+        first = nil
+        XCTAssertNotNil(InstanceLock(path: path))
+    }
+
     func testAnAnswerReachesTheAgentUnchanged() throws {
         let agent = AgentSession(path: socketPath, holdsQuestions: true)
         let question = try ask(agent, "Publish \"Diwali\" 🎉\ntoday?")

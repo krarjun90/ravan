@@ -1,7 +1,8 @@
 import AppKit
 import RavanCore
 
-if AgentSession(holdsQuestions: false).isAppRunning() { exit(0) }
+try? Paths.prepare()
+guard let lock = InstanceLock(path: Paths.lock) else { exit(0) }
 
 let application = NSApplication.shared
 let delegate = AppDelegate()
