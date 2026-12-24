@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 self?.refresh()
             }
         }
+        NSApp.mainMenu = EditMenu.make()
         StatusIcon.startNearTheClock()
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.autosaveName = StatusIcon.positionName

@@ -98,10 +98,11 @@ private struct QuestionRow: View {
     @ObservedObject var model: DrawerModel
     let question: Question
     let theme: Theme
-    @FocusState private var isReplying: Bool
+    @State private var isReplying = false
 
     private var isWaiting: Bool { question.status == .waiting }
     private var isExpanded: Bool { model.expanded == question.id }
+    private var prompt: String { question.choices.isEmpty ? "Type your answer" : "Or type your own answer" }
     private var hasDraft: Bool { !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
@@ -167,12 +168,10 @@ private struct QuestionRow: View {
 
     private var replyField: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            TextField("", text: $model.draft, prompt: Text(question.choices.isEmpty ? "Type your answer" : "Or type your own answer").foregroundStyle(theme.soft), axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(.system(size: 14))
-                .lineLimit(1...5)
-                .focused($isReplying)
-                .onSubmit(send)
+            ReplyField(text: $model.draft, isFocused: $isReplying, color: theme.text, label: prompt, send: send)
+                .background(alignment: .topLeading) {
+                    if model.draft.isEmpty { Text(prompt).font(.system(size: 14)).foregroundStyle(theme.soft).accessibilityHidden(true) }
+                }
                 .padding(.vertical, 11)
             Button(action: send) {
                 Image(systemName: "arrow.up")
