@@ -12,7 +12,7 @@ rm -rf "$new"
 ditto build/Ravan.app "$new"
 
 launchctl bootout "$service" 2>/dev/null || true
-while pkill -x Ravan; do sleep 0.2; done
+scripts/stop.sh Ravan
 
 rm -rf /Applications/Ravan.app
 mv "$new" /Applications/Ravan.app

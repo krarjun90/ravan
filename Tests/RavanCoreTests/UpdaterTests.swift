@@ -42,4 +42,23 @@ final class UpdaterTests: XCTestCase {
         try #"[ "$(ps -o pgid= -p $$ | tr -d ' ')" = "$$" ] || { echo shared; exit 1; }"#.write(to: script, atomically: true, encoding: .utf8)
         XCTAssertNoThrow(try Updater(script: script.path, folder: folder).install(try version("1.2.0")))
     }
+
+    func testAnUpdateStopsTheAppThatStartedIt() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let app = folder.appendingPathComponent("Rv\(UUID().uuidString.prefix(8))"), finished = folder.appendingPathComponent("finished")
+        try FileManager.default.createSymbolicLink(at: app, withDestinationURL: URL(fileURLWithPath: "/bin/bash"))
+        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../scripts/stop.sh").standardizedFileURL.path
+
+        let process = Process()
+        process.executableURL = app
+        process.arguments = ["-c", "/bin/bash -c \"'\(script)' \(app.lastPathComponent); touch '\(finished.path)'\" & sleep 5; exit 0"]
+        try process.run()
+        process.waitUntilExit()
+
+        XCTAssertEqual(process.terminationReason, .uncaughtSignal)
+        for _ in 0..<40 where !FileManager.default.fileExists(atPath: finished.path) { Thread.sleep(forTimeInterval: 0.05) }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: finished.path), "the update did not continue after the app stopped")
+    }
 }
