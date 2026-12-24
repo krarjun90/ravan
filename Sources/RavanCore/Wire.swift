@@ -2,7 +2,7 @@ import Foundation
 
 public struct Request: Codable, Equatable {
     public enum Operation: String, Codable {
-        case ping, session, ask, wait, withdraw
+        case ping, session, ask, wait, withdraw, unread, read
     }
 
     public var operation: Operation
@@ -15,16 +15,20 @@ public struct Request: Codable, Equatable {
     public var seconds: Double?
     public var defaultAnswer: String?
     public var reason: String?
+    public var owner: String?
+    public var process: Int32?
 
     public init(_ operation: Operation) { self.operation = operation }
 }
 
 public struct Reply: Codable, Equatable {
     public var question: Question?
+    public var questions: [Question]?
     public var error: String?
 
-    public init(question: Question? = nil, error: String? = nil) {
+    public init(question: Question? = nil, questions: [Question]? = nil, error: String? = nil) {
         self.question = question
+        self.questions = questions
         self.error = error
     }
 }
@@ -45,6 +49,8 @@ final class Connection {
     }
 
     deinit { Darwin.close(descriptor) }
+
+    func disconnect() { shutdown(descriptor, SHUT_RDWR) }
 
     func send<Value: Encodable>(_ value: Value) throws {
         var data = try JSONEncoder().encode(value)

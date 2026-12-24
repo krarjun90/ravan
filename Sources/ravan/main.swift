@@ -8,6 +8,7 @@ usage:
   ravan withdraw <id> [--reason "text"]
   ravan mcp        MCP server over stdio
   ravan install    connect your AI tools, start at login
+  ravan hook unread    for Claude Code: tell Claude about answers it has not read
   ravan hook stop [--after seconds]    for Claude Code: send a question left in the chat to Ravan
 
 ask prints the question id. ask --wait and wait print the answer.
@@ -27,6 +28,7 @@ func find(_ command: String) -> String? {
 func finish(_ session: AgentSession, _ id: Int) throws -> Never {
     var question = try session.wait(id)
     while question.status == .waiting { question = try session.wait(id) }
+    session.markRead(id)
     guard let answer = question.answer else {
         FileHandle.standardError.write(Data((question.outcome + "\n").utf8))
         exit(3)
@@ -101,10 +103,16 @@ do {
     case "withdraw":
         print(try AgentSession(holdsQuestions: false, launchApp: AppLauncher.launch).withdraw(questionId(), reason: options["--reason"]?.last).outcome)
     case "mcp":
-        let server = MCPServer(session: AgentSession(holdsQuestions: true, launchApp: AppLauncher.launch), project: project) { try? FileHandle.standardOutput.write(contentsOf: $0) }
+        let server = MCPServer(session: AgentSession(holdsQuestions: true, owner: ProcessInfo.processInfo.environment["CLAUDE_CODE_SESSION_ID"], ownerProcess: getppid(), launchApp: AppLauncher.launch), project: project) { try? FileHandle.standardOutput.write(contentsOf: $0) }
         while let line = readLine() {
             if !line.isEmpty { server.receive(Data(line.utf8)) }
         }
+    case "hook" where positional == ["unread"]:
+        guard let event = try? UnreadEvent(FileHandle.standardInput.readDataToEndOfFile()) else { exit(0) }
+        let hook = UnreadHook(event: event, session: AgentSession(holdsQuestions: false), process: getppid())
+        guard let report = try? hook.run() else { exit(0) }
+        FileHandle.standardOutput.write(report)
+        hook.markReported()
     case "hook":
         guard positional == ["stop"], let claude = find("claude") else { fail(usage) }
         let event = try StopEvent(FileHandle.standardInput.readDataToEndOfFile())

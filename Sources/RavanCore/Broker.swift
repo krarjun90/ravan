@@ -16,6 +16,7 @@ public final class Broker {
     private let condition = NSCondition()
     private var openSessions: [String: Int] = [:]
     private var lastSeen: [String: Date] = [:]
+    private var waiters: [Int: Int] = [:]
     private let startedAt: Date
 
     public init(store: Store, now: @escaping () -> Date = Date.init) {
@@ -25,7 +26,7 @@ public final class Broker {
     }
 
     public func ask(_ text: String, choices: [String] = [], agent: String, project: String = "", session: String? = nil,
-                    deadlineSeconds: Double? = nil, defaultAnswer: String? = nil) throws -> Question {
+                    deadlineSeconds: Double? = nil, defaultAnswer: String? = nil, owner: String? = nil, ownerProcess: Int32? = nil) throws -> Question {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw BrokerError(description: "The question is empty.") }
         guard choices.count <= Self.maxChoices else { throw BrokerError(description: "Give \(Self.maxChoices) choices at most.") }
@@ -34,7 +35,8 @@ public final class Broker {
         }
         let saved = try locked {
             try store.insert(Question(id: 0, text: text, choices: choices, agent: agent, project: project, session: session,
-                                      createdAt: now(), deadline: deadlineSeconds.map { now().addingTimeInterval($0) }, defaultAnswer: defaultAnswer))
+                                      createdAt: now(), deadline: deadlineSeconds.map { now().addingTimeInterval($0) }, defaultAnswer: defaultAnswer,
+                                      owner: owner, ownerProcess: ownerProcess))
         }
         onChange(saved)
         return saved
@@ -48,6 +50,8 @@ public final class Broker {
                 question.session = session
                 try store.update(question)
             }
+            waiters[id, default: 0] += 1
+            defer { waiters[id] = waiters[id, default: 1] == 1 ? nil : waiters[id, default: 1] - 1 }
             while question.status == .waiting, condition.wait(until: limit) {
                 question = try store.find(id) ?? question
             }
@@ -70,6 +74,24 @@ public final class Broker {
         try close(id) {
             $0.status = .withdrawn
             $0.reason = reason
+        }
+    }
+
+    public func unread(owner: String?, process: Int32?) throws -> [Question] {
+        try locked {
+            try store.unread().filter { question in
+                let isSameSession = owner != nil && question.owner == owner
+                let isSameProcess = process != nil && question.ownerProcess == process && question.session.map { openSessions[$0] != nil } ?? false
+                return (isSameSession || isSameProcess) && (question.status != .waiting || waiters[question.id] == nil)
+            }
+        }
+    }
+
+    public func markRead(_ id: Int) throws {
+        try locked {
+            guard var question = try store.find(id), question.status != .waiting else { return }
+            question.isRead = true
+            try store.update(question)
         }
     }
 

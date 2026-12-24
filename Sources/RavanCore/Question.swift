@@ -18,6 +18,9 @@ public struct Question: Codable, Equatable, Identifiable {
     public var answer: String?
     public var reason: String?
     public var closedAt: Date?
+    public var owner: String?
+    public var ownerProcess: Int32?
+    public var isRead: Bool?
 
     public var source: String { project.isEmpty ? agent : "\(agent), \(project)" }
 

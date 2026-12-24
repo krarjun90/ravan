@@ -32,7 +32,7 @@ It does these steps:
 3. It connects your agents. It shows each change and asks before it makes it: start at login, the `ravan` command,
    the tools for Claude Code, Codex, Cursor and Gemini CLI if you have them, and a short rule that tells agents
    when to ask. Cursor has no file for that rule, so there you say "ask me through Ravan".
-   For Claude Code it also adds a hook that catches questions left in the chat.
+   For Claude Code it also adds hooks that make sure Claude reads your answers, and that catch questions left in the chat.
 
 Then allow notifications for Ravan when macOS asks, and restart open agent sessions.
 
@@ -92,6 +92,17 @@ Stop hook for this:
 
 To change the time, add `"--after", "120"` to the `args` of the hook in `~/.claude/settings.json`. To remove the
 hook, delete its entry there.
+
+## When Claude does not wait for your answer
+
+Claude can ask through Ravan, end its turn, and never read your answer. `ravan install` can add two hooks for this:
+
+- **Stop:** if a question from the session is open and nobody waits for it, Claude is told once per turn to wait or to
+  withdraw it. If you answered already, Claude gets the answer.
+- **SessionStart:** when you resume a session, Claude hears about answers it did not read and questions that closed when
+  the session ended.
+
+These hooks read only Ravan's own list of questions. They do not use a model.
 
 ## Use it from a script
 

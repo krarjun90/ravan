@@ -4,6 +4,8 @@ public final class SocketServer {
     private let broker: Broker
     private let path: String
     private var listener: Int32 = -1
+    private let lock = NSLock()
+    private var sessions: [ObjectIdentifier: Connection] = [:]
 
     public init(broker: Broker, path: String) {
         self.broker = broker
@@ -35,6 +37,7 @@ public final class SocketServer {
         shutdown(listener, SHUT_RDWR)
         close(listener)
         unlink(path)
+        lock.withLock { sessions.values.forEach { $0.disconnect() } }
     }
 
     private func serve(_ connection: Connection) {
@@ -42,7 +45,11 @@ public final class SocketServer {
             guard let request = try connection.receive(Request.self) else { return }
             if request.operation == .session, let session = request.session {
                 broker.sessionOpened(session)
-                defer { broker.sessionClosed(session) }
+                lock.withLock { sessions[ObjectIdentifier(connection)] = connection }
+                defer {
+                    lock.withLock { sessions[ObjectIdentifier(connection)] = nil }
+                    broker.sessionClosed(session)
+                }
                 try connection.send(Reply())
                 while try connection.receive(Request.self) != nil {}
                 return
@@ -61,11 +68,17 @@ public final class SocketServer {
             case .ask:
                 return Reply(question: try broker.ask(request.question ?? "", choices: request.choices ?? [], agent: request.agent ?? "Agent",
                                                       project: request.project ?? "", session: request.session,
-                                                      deadlineSeconds: request.seconds, defaultAnswer: request.defaultAnswer))
+                                                      deadlineSeconds: request.seconds, defaultAnswer: request.defaultAnswer,
+                                                      owner: request.owner, ownerProcess: request.process))
             case .wait:
                 return Reply(question: try broker.wait(try id(request), seconds: request.seconds ?? 0, session: request.session))
             case .withdraw:
                 return Reply(question: try broker.withdraw(try id(request), reason: request.reason))
+            case .unread:
+                return Reply(questions: try broker.unread(owner: request.owner, process: request.process))
+            case .read:
+                try broker.markRead(try id(request))
+                return Reply()
             }
         } catch {
             return Reply(error: "\(error)")

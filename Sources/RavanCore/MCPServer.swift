@@ -5,7 +5,7 @@ public final class MCPServer {
     Ravan shows a question to the human as a macOS notification and brings back the answer.
     Use it when you need a decision, an approval or a missing fact from the human and cannot continue without it.
     1. Call ask. Put the choice you suggest first. The human can always type another answer.
-    2. Call wait with the returned id. If the wait moves to the background, end your turn. You continue when the answer arrives.
+    2. Always call wait with the returned id in the same turn. Without wait, nobody reads the answer. If the wait moves to the background, end your turn. You continue when the answer arrives.
     3. If wait returns the status "waiting", call wait again.
     4. If you no longer need the answer, call withdraw with a short reason.
     Write the question so that a person who does not see your session can answer it.
@@ -16,6 +16,8 @@ public final class MCPServer {
     private let project: String
     private let output: (Data) -> Void
     private var agent = "Agent"
+    private let cancelledLock = NSLock()
+    private var cancelled: Set<String> = []
 
     public init(session: AgentSession, project: String, output: @escaping (Data) -> Void) {
         self.session = session
@@ -28,8 +30,11 @@ public final class MCPServer {
         guard let message = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else {
             return respond(NSNull(), error: (-32700, "The message is not valid JSON."))
         }
-        guard let id = message["id"], let method = message["method"] as? String else { return }
         let params = message["params"] as? [String: Any] ?? [:]
+        if message["method"] as? String == "notifications/cancelled", let request = params["requestId"] {
+            _ = cancelledLock.withLock { cancelled.insert("\(request)") }
+        }
+        guard let id = message["id"], let method = message["method"] as? String else { return }
         switch method {
         case "initialize":
             agent = Self.agentName((params["clientInfo"] as? [String: Any])?["name"] as? String)
@@ -45,9 +50,14 @@ public final class MCPServer {
             respond(id, result: ["tools": Self.tools])
         case "tools/call":
             Thread.detachNewThread { [self] in
+                let isCancelled = { [self] in cancelledLock.withLock { cancelled.contains("\(id)") } }
                 do {
-                    respond(id, tool: try call(params["name"] as? String ?? "", params["arguments"] as? [String: Any] ?? [:]), isError: false)
+                    let question = try call(params["name"] as? String ?? "", params["arguments"] as? [String: Any] ?? [:], isCancelled)
+                    if isCancelled() { return }
+                    respond(id, tool: Self.summary(question), isError: false)
+                    if question.status != .waiting { session.markRead(question.id) }
                 } catch {
+                    if isCancelled() { return }
                     respond(id, tool: ["error": "\(error)"], isError: true)
                 }
             }
@@ -63,18 +73,17 @@ public final class MCPServer {
         return client
     }
 
-    private func call(_ name: String, _ arguments: [String: Any]) throws -> [String: Any] {
+    private func call(_ name: String, _ arguments: [String: Any], _ isCancelled: () -> Bool) throws -> Question {
         switch name {
         case "ask":
             let minutes = (arguments["deadline_minutes"] as? NSNumber)?.doubleValue
-            let question = try session.ask(arguments["question"] as? String ?? "", choices: arguments["choices"] as? [String] ?? [],
+            return try session.ask(arguments["question"] as? String ?? "", choices: arguments["choices"] as? [String] ?? [],
                                            agent: agent, project: project, deadlineSeconds: minutes.map { $0 * 60 },
                                            defaultAnswer: arguments["default_answer"] as? String)
-            return Self.summary(question)
         case "wait":
-            return Self.summary(try session.wait(try id(arguments)))
+            return try session.wait(try id(arguments), isCancelled: isCancelled)
         case "withdraw":
-            return Self.summary(try session.withdraw(try id(arguments), reason: arguments["reason"] as? String))
+            return try session.withdraw(try id(arguments), reason: arguments["reason"] as? String)
         default:
             throw WireError(description: "Unknown tool: \(name)")
         }
@@ -109,7 +118,7 @@ public final class MCPServer {
     }
 
     static let tools: [[String: Any]] = [
-        tool("ask", "Ask the human a question. Returns the question id at once. Then call wait.", required: ["question"], [
+        tool("ask", "Ask the human a question. Returns the question id at once. Always call wait with that id before you end the turn, or the answer is not read.", required: ["question"], [
             "question": ["type": "string", "description": "The question, complete enough to answer without seeing your session."],
             "choices": ["type": "array", "items": ["type": "string"], "maxItems": Broker.maxChoices, "description": "Short answers to pick from, the suggested one first. Leave out for an open question."],
             "deadline_minutes": ["type": "number", "description": "Optional. After this time the default answer is used. Needs default_answer."],

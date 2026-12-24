@@ -107,19 +107,19 @@ final class InstallerTests: XCTestCase {
     private let hook = #"{ "hooks": [{ "type": "command", "command": "/r", "args": ["hook", "stop"], "asyncRewake": true, "timeout": 86400 }] }"#
 
     func testTheStopHookIsAddedNextToOtherHooksAndSettings() throws {
-        XCTAssertEqual(try Installer.addingHook("/r", to: ""), "{\n  \"hooks\": {\n    \"Stop\": [\n      \(hook)\n    ]\n  }\n}\n")
-        XCTAssertEqual(try Installer.addingHook("/r", to: "{\n  \"model\": \"opus\"\n}\n"),
+        XCTAssertEqual(try Installer.addingHook(Installer.chatHook, "/r", to: ""), "{\n  \"hooks\": {\n    \"Stop\": [\n      \(hook)\n    ]\n  }\n}\n")
+        XCTAssertEqual(try Installer.addingHook(Installer.chatHook, "/r", to: "{\n  \"model\": \"opus\"\n}\n"),
                        "{\n  \"hooks\": {\n    \"Stop\": [\n      \(hook)\n    ]\n  },\n  \"model\": \"opus\"\n}\n")
-        XCTAssertEqual(try Installer.addingHook("/r", to: "{\n  \"hooks\": {\n    \"SessionEnd\": []\n  }\n}\n"),
+        XCTAssertEqual(try Installer.addingHook(Installer.chatHook, "/r", to: "{\n  \"hooks\": {\n    \"SessionEnd\": []\n  }\n}\n"),
                        "{\n  \"hooks\": {\n    \"Stop\": [\n      \(hook)\n    ],\n    \"SessionEnd\": []\n  }\n}\n")
         let other = #"{ "hooks": [{ "type": "command", "command": "say done" }] }"#
-        XCTAssertEqual(try Installer.addingHook("/r", to: "{\n  \"hooks\": {\n    \"Stop\": [\n      \(other)\n    ]\n  }\n}\n"),
+        XCTAssertEqual(try Installer.addingHook(Installer.chatHook, "/r", to: "{\n  \"hooks\": {\n    \"Stop\": [\n      \(other)\n    ]\n  }\n}\n"),
                        "{\n  \"hooks\": {\n    \"Stop\": [\n      \(hook),\n      \(other)\n    ]\n  }\n}\n")
     }
 
     func testSettingsThatWouldChangeInAnotherPlaceAreLeftAlone() {
-        XCTAssertThrowsError(try Installer.addingHook("/r", to: #"{ "x": { "hooks": { "Stop": [] } }, "hooks": { "Stop": [] } }"#))
-        XCTAssertThrowsError(try Installer.addingHook("/r", to: "{ // mine\n}"))
+        XCTAssertThrowsError(try Installer.addingHook(Installer.chatHook, "/r", to: #"{ "x": { "hooks": { "Stop": [] } }, "hooks": { "Stop": [] } }"#))
+        XCTAssertThrowsError(try Installer.addingHook(Installer.chatHook, "/r", to: "{ // mine\n}"))
     }
 
     func testTheStopHookStepIsDoneAfterItIsApplied() throws {
@@ -135,5 +135,36 @@ final class InstallerTests: XCTestCase {
         try FileManager.default.removeItem(at: home.appendingPathComponent(".codex"))
         XCTAssertEqual(Installer(home: home, app: "/Applications/Ravan.app", claude: nil).steps.map(\.title),
                        ["Start Ravan at login and restart it after a crash", "Add the ravan command"])
+    }
+
+    func testClaudeReadsEveryAnswerThroughTwoHooksAndTheOtherHooksStay() throws {
+        let settings = home.appendingPathComponent(".claude/settings.json")
+        try FileManager.default.createDirectory(at: settings.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "{\n  \"hooks\": {\n    \"Stop\": [\n      { \"hooks\": [{ \"type\": \"command\", \"command\": \"beep\" }] }\n    ]\n  }\n}\n".write(to: settings, atomically: true, encoding: .utf8)
+        let step = try XCTUnwrap(Installer(home: home, app: "/Applications/Ravan.app", claude: "/usr/bin/false").steps.first { $0.title == "Make sure that Claude reads every answer" })
+        XCTAssertFalse(step.isDone())
+        try step.apply()
+        XCTAssertTrue(step.isDone())
+        let entry = #"{ "hooks": [{ "type": "command", "command": "/Applications/Ravan.app/Contents/Helpers/ravan", "args": ["hook", "unread"], "timeout": 10 }] }"#
+        XCTAssertEqual(try text(".claude/settings.json"), """
+        {
+          "hooks": {
+            "SessionStart": [
+              \(entry)
+            ],
+            "Stop": [
+              \(entry),
+              { "hooks": [{ "type": "command", "command": "beep" }] }
+            ]
+          }
+        }
+
+        """)
+    }
+
+    func testTheTwoStopHooksAreInstalledSeparately() throws {
+        let chat = try Installer.addingHook(Installer.chatHook, "/r", to: "{}")
+        XCTAssertTrue(Installer.hasHook(Installer.chatHook, "/r", chat))
+        XCTAssertFalse(Installer.hasHook(Installer.unreadHooks[0], "/r", chat))
     }
 }

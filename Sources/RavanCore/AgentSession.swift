@@ -7,12 +7,16 @@ public final class AgentSession {
     private let path: String
     private let launchApp: () -> Void
     private let waitSlice: Double
+    private let owner: String?
+    private let ownerProcess: Int32?
     private var stopped = false
 
-    public init(path: String = Paths.socket, holdsQuestions: Bool, waitSlice: Double = 60, launchApp: @escaping () -> Void = {}) {
+    public init(path: String = Paths.socket, holdsQuestions: Bool, owner: String? = nil, ownerProcess: Int32? = nil, waitSlice: Double = 60, launchApp: @escaping () -> Void = {}) {
         self.path = path
         self.launchApp = launchApp
         self.waitSlice = waitSlice
+        self.owner = owner
+        self.ownerProcess = ownerProcess
         session = holdsQuestions ? UUID().uuidString : nil
     }
 
@@ -27,12 +31,14 @@ public final class AgentSession {
         request.session = session
         request.seconds = deadlineSeconds
         request.defaultAnswer = defaultAnswer
+        request.owner = owner
+        request.process = ownerProcess
         try connectApp()
         holdSession()
         return try send(request)
     }
 
-    public func wait(_ id: Int, seconds: Double = maxWait) throws -> Question {
+    public func wait(_ id: Int, seconds: Double = maxWait, isCancelled: () -> Bool = { false }) throws -> Question {
         let limit = Date().addingTimeInterval(min(seconds, Self.maxWait))
         holdSession()
         while true {
@@ -42,9 +48,9 @@ public final class AgentSession {
             request.seconds = max(0, min(waitSlice, limit.timeIntervalSinceNow))
             do {
                 let question = try send(request)
-                if question.status != .waiting || limit.timeIntervalSinceNow <= 0 { return question }
+                if question.status != .waiting || limit.timeIntervalSinceNow <= 0 || isCancelled() { return question }
             } catch let error as ConnectionLost {
-                if limit.timeIntervalSinceNow <= 0 { throw error }
+                if limit.timeIntervalSinceNow <= 0 || isCancelled() { throw error }
                 launchApp()
                 Thread.sleep(forTimeInterval: 1)
             }
@@ -57,6 +63,19 @@ public final class AgentSession {
         request.reason = reason
         try connectApp()
         return try send(request)
+    }
+
+    public func unread(owner: String, process: Int32) throws -> [Question] {
+        var request = Request(.unread)
+        request.owner = owner
+        request.process = process
+        return try exchange(request).questions ?? []
+    }
+
+    public func markRead(_ id: Int) {
+        var request = Request(.read)
+        request.id = id
+        _ = try? exchange(request)
     }
 
     public func isAppRunning() -> Bool { (try? exchange(Request(.ping))) != nil }

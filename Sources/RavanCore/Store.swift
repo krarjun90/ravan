@@ -41,6 +41,10 @@ public final class Store {
         try rows("SELECT body FROM questions WHERE status = 'waiting' ORDER BY id DESC")
     }
 
+    public func unread() throws -> [Question] {
+        try rows("SELECT body FROM questions WHERE status != 'withdrawn' ORDER BY id").filter { $0.isRead != true }
+    }
+
     public func history(page: Int) throws -> Page<Question> {
         var total = 0
         try run("SELECT count(*) FROM questions WHERE status != 'waiting'") { total = Int(sqlite3_column_int64($0, 0)) }

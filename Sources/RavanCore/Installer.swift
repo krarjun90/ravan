@@ -42,7 +42,7 @@ public struct Installer {
 
     public var steps: [InstallStep] {
         var steps = [startAtLogin, commandLink]
-        if let claude { steps += [claudeTools(claude), ruleStep(home.appendingPathComponent(".claude/CLAUDE.md")), stopHook] }
+        if let claude { steps += [claudeTools(claude), ruleStep(home.appendingPathComponent(".claude/CLAUDE.md")), unreadHook, stopHook] }
         if FileManager.default.fileExists(atPath: codexFolder.path) { steps += [codexTools, ruleStep(codexFolder.appendingPathComponent("AGENTS.md"))] }
         if FileManager.default.fileExists(atPath: cursorFolder.path) { steps.append(cursorTools) }
         if let gemini { steps += [geminiTools(gemini), ruleStep(home.appendingPathComponent(".gemini/GEMINI.md"))] }
@@ -73,27 +73,31 @@ public struct Installer {
         return (config?["mcpServers"] as? [String: Any])?["ravan"] != nil
     }
 
-    static func addingHook(_ helper: String, to text: String) throws -> String {
+    static let chatHook = (event: "Stop", arguments: ["hook", "stop"], options: "\"asyncRewake\": true, \"timeout\": 86400")
+    static let unreadHooks = ["Stop", "SessionStart"].map { (event: $0, arguments: ["hook", "unread"], options: "\"timeout\": 10") }
+
+    static func addingHook(_ hook: (event: String, arguments: [String], options: String), _ helper: String, to text: String) throws -> String {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "{}" : text
         guard var settings = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else {
             throw WireError(description: "The file is not plain JSON, so Ravan did not change it.")
         }
-        let entry = "{ \"hooks\": [{ \"type\": \"command\", \"command\": \"\(helper)\", \"args\": [\"hook\", \"stop\"], \"asyncRewake\": true, \"timeout\": 86400 }] }"
-        let hooks = settings["hooks"] as? [String: Any], stop = hooks?["Stop"] as? [Any]
+        let arguments = hook.arguments.map { "\"\($0)\"" }.joined(separator: ", ")
+        let entry = "{ \"hooks\": [{ \"type\": \"command\", \"command\": \"\(helper)\", \"args\": [\(arguments)], \(hook.options) }] }"
+        let hooks = settings["hooks"] as? [String: Any], groups = hooks?[hook.event] as? [Any]
         let place: (pattern: String, added: String, next: String)
-        if let stop {
-            place = (#""Stop"\s*:\s*\["#, "\n      " + entry, stop.isEmpty ? "\n    " : ",")
+        if let groups {
+            place = ("\"\(hook.event)\"\\s*:\\s*\\[", "\n      " + entry, groups.isEmpty ? "\n    " : ",")
         } else if let hooks {
-            place = (#""hooks"\s*:\s*\{"#, "\n    \"Stop\": [\n      " + entry + "\n    ]", hooks.isEmpty ? "\n  " : ",")
+            place = (#""hooks"\s*:\s*\{"#, "\n    \"\(hook.event)\": [\n      " + entry + "\n    ]", hooks.isEmpty ? "\n  " : ",")
         } else {
-            place = (#"\{"#, "\n  \"hooks\": {\n    \"Stop\": [\n      " + entry + "\n    ]\n  }", settings.isEmpty ? "\n" : ",")
+            place = (#"\{"#, "\n  \"hooks\": {\n    \"\(hook.event)\": [\n      " + entry + "\n    ]\n  }", settings.isEmpty ? "\n" : ",")
         }
         guard let range = text.range(of: place.pattern, options: .regularExpression) else {
             throw WireError(description: "Ravan did not find where to add its hook, so it did not change the file.")
         }
         let result = text.replacingCharacters(in: range, with: text[range] + place.added + place.next)
         var wanted = hooks ?? [:]
-        wanted["Stop"] = [try JSONSerialization.jsonObject(with: Data(entry.utf8))] + (stop ?? [])
+        wanted[hook.event] = [try JSONSerialization.jsonObject(with: Data(entry.utf8))] + (groups ?? [])
         settings["hooks"] = wanted
         guard let changed = (try? JSONSerialization.jsonObject(with: Data(result.utf8))) as? NSDictionary, changed.isEqual(to: settings) else {
             throw WireError(description: "Ravan did not find where to add its hook, so it did not change the file.")
@@ -101,10 +105,12 @@ public struct Installer {
         return result.hasSuffix("\n") ? result : result + "\n"
     }
 
-    static func hasHook(_ helper: String, _ text: String) -> Bool {
+    static func hasHook(_ hook: (event: String, arguments: [String], options: String), _ helper: String, _ text: String) -> Bool {
         let settings = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
-        let groups = (settings?["hooks"] as? [String: Any])?["Stop"] as? [[String: Any]] ?? []
-        return groups.flatMap { $0["hooks"] as? [[String: Any]] ?? [] }.contains { $0["command"] as? String == helper }
+        let groups = (settings?["hooks"] as? [String: Any])?[hook.event] as? [[String: Any]] ?? []
+        return groups.flatMap { $0["hooks"] as? [[String: Any]] ?? [] }.contains {
+            $0["command"] as? String == helper && ($0["args"] as? [String])?.starts(with: hook.arguments) == true
+        }
     }
 
     static func addingRule(to text: String) -> String {
@@ -171,6 +177,21 @@ public struct Installer {
                            })
     }
 
+    private var unreadHook: InstallStep {
+        let settings = home.appendingPathComponent(".claude/settings.json")
+        return InstallStep(title: "Make sure that Claude reads every answer",
+                           detail: """
+                           Adds a Stop hook and a SessionStart hook to \(settings.path): \(helper) hook unread
+                           If Claude asked through Ravan and does not wait for the answer, the hook tells Claude before it stops, and again when you resume the session.
+                           """,
+                           isDone: { Self.unreadHooks.allSatisfy { Self.hasHook($0, helper, read(settings)) } },
+                           apply: {
+                               let text = try Self.unreadHooks.filter { !Self.hasHook($0, helper, read(settings)) }
+                                   .reduce(read(settings)) { try Self.addingHook($1, helper, to: $0) }
+                               try write(text, to: settings)
+                           })
+    }
+
     private var stopHook: InstallStep {
         let settings = home.appendingPathComponent(".claude/settings.json")
         return InstallStep(title: "Catch questions that Claude leaves in the chat",
@@ -178,8 +199,8 @@ public struct Installer {
                            Adds a Stop hook to \(settings.path): \(helper) hook stop
                            If you do not reply for 60 seconds, a small Claude model reads the last reply. If Claude needs an answer, Ravan asks you.
                            """,
-                           isDone: { Self.hasHook(helper, read(settings)) },
-                           apply: { try write(try Self.addingHook(helper, to: read(settings)), to: settings) })
+                           isDone: { Self.hasHook(Self.chatHook, helper, read(settings)) },
+                           apply: { try write(try Self.addingHook(Self.chatHook, helper, to: read(settings)), to: settings) })
     }
 
     private var codexTools: InstallStep {
